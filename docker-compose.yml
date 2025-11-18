@@ -1,0 +1,91 @@
+services:
+  # Message Queue (using RabbitMQ as Service Bus alternative for development)
+  message-queue:
+    image: rabbitmq:4.2.0-management
+    container_name: message-queue
+    ports:
+      - "5672:5672"   # AMQP port
+      - "15672:15672" # Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - demo-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # API Layer
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: api-service
+    ports:
+      - "8000:8000"
+    environment:
+      - RABBITMQ_HOST=message-queue
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=guest
+      - RABBITMQ_PASSWORD=guest
+      - QUEUE_NAME=demo-queue
+    depends_on:
+      - message-queue
+    networks:
+      - demo-network
+    volumes:
+      - ./api:/app
+      - .:/workspace
+    restart: unless-stopped
+
+  # Service Router
+  service-router:
+    build:
+      context: ./service-router
+      dockerfile: Dockerfile
+    container_name: service-router
+    environment:
+      - RABBITMQ_HOST=message-queue
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=guest
+      - RABBITMQ_PASSWORD=guest
+      - QUEUE_NAME=demo-queue
+      - CREATIVE_TASK_URL=http://creative-task:8001
+      - MAX_RETRIES=${MAX_RETRIES}
+    depends_on:
+      - message-queue
+      - creative-task
+    networks:
+      - demo-network
+    volumes:
+      - ./service-router:/app
+    restart: unless-stopped
+
+  # Creative Task Service
+  creative-task:
+    build:
+      context: ./creative-task
+      dockerfile: Dockerfile
+    container_name: creative-task-service
+    ports:
+      - "8001:8001"
+    environment:
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION}
+      - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME}
+      - AZURE_OPENAI_DALLE_DEPLOYMENT=${AZURE_OPENAI_DALLE_DEPLOYMENT}
+      - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING}
+      - AZURE_STORAGE_CONTAINER_NAME=${AZURE_STORAGE_CONTAINER_NAME}
+    networks:
+      - demo-network
+    volumes:
+      - ./creative-task:/app
+      - ./generated_images:/app/outputs
+    restart: unless-stopped
+
+networks:
+  demo-network:
+    driver: bridge
