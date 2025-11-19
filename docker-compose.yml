@@ -1,5 +1,7 @@
+name: dev-container-demos
+
 services:
-  # Message Queue (using RabbitMQ as Service Bus alternative for development)
+  # Message Queue (RabbitMQ - original setup)
   message-queue:
     image: rabbitmq:4.2.0-management
     container_name: message-queue
@@ -7,8 +9,8 @@ services:
       - "5672:5672"   # AMQP port
       - "15672:15672" # Management UI
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     networks:
       - demo-network
     healthcheck:
@@ -16,6 +18,48 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+
+  # Azure Service Bus Emulator with SQL Server
+  mssql:
+    container_name: "mssql"
+    image: "mcr.microsoft.com/mssql/server:2022-latest"
+    environment:
+      ACCEPT_EULA: ${ACCEPT_EULA}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    networks:
+      - demo-network
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $${MSSQL_SA_PASSWORD} -C -Q 'SELECT 1'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Azure Service Bus Emulator
+  servicebus-emulator:
+    container_name: "servicebus-emulator"
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    pull_policy: always
+    volumes:
+      - "${CONFIG_PATH:-./service-router-sb/sb-config.json}:/ServiceBus_Emulator/ConfigFiles/Config.json"
+    ports:
+      - "5673:5672"  # AMQP port (mapped to 5673 to avoid conflict with RabbitMQ)
+      - "5300:5300"  # Management port
+    environment:
+      SQL_SERVER: mssql
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      ACCEPT_EULA: ${ACCEPT_EULA}
+      SQL_WAIT_INTERVAL: ${SQL_WAIT_INTERVAL}
+    depends_on:
+      mssql:
+        condition: service_healthy
+    networks:
+      - demo-network
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'Service Bus Emulator is running'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
 
   # API Layer
   api:
@@ -26,13 +70,23 @@ services:
     ports:
       - "8000:8000"
     environment:
+      # RabbitMQ configuration
       - RABBITMQ_HOST=message-queue
       - RABBITMQ_PORT=5672
-      - RABBITMQ_USER=guest
-      - RABBITMQ_PASSWORD=guest
-      - QUEUE_NAME=demo-queue
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - QUEUE_NAME=${RABBITMQ_QUEUE_NAME}
+      # Azure Service Bus configuration
+      - SERVICE_BUS_CONNECTION_STRING=${SERVICE_BUS_CONNECTION_STRING}
+      - SERVICE_BUS_QUEUE_NAME=${SERVICE_BUS_QUEUE_NAME}
+      - SERVICE_BUS_NAMESPACE=${SERVICE_BUS_NAMESPACE}
+      - SERVICE_BUS_HOST=servicebus-emulator
+      - SERVICE_BUS_PORT=5672
+      # Choose which messaging system to use
+      - MESSAGE_BROKER=${MESSAGE_BROKER}
     depends_on:
       - message-queue
+      - servicebus-emulator
     networks:
       - demo-network
     volumes:
@@ -40,28 +94,64 @@ services:
       - .:/workspace
     restart: unless-stopped
 
-  # Service Router
+  # Service Router (RabbitMQ)
   service-router:
     build:
       context: ./service-router
       dockerfile: Dockerfile
     container_name: service-router
     environment:
+      # RabbitMQ configuration
       - RABBITMQ_HOST=message-queue
       - RABBITMQ_PORT=5672
-      - RABBITMQ_USER=guest
-      - RABBITMQ_PASSWORD=guest
-      - QUEUE_NAME=demo-queue
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - QUEUE_NAME=${RABBITMQ_QUEUE_NAME}
+      # Azure Service Bus configuration
+      - SERVICE_BUS_CONNECTION_STRING=${SERVICE_BUS_CONNECTION_STRING}
+      - SERVICE_BUS_QUEUE_NAME=${SERVICE_BUS_QUEUE_NAME}
+      - SERVICE_BUS_NAMESPACE=${SERVICE_BUS_NAMESPACE}
+      - SERVICE_BUS_HOST=servicebus-emulator
+      - SERVICE_BUS_PORT=5672
+      # Choose which messaging system to use
+      - MESSAGE_BROKER=${MESSAGE_BROKER}
       - CREATIVE_TASK_URL=http://creative-task:8001
       - MAX_RETRIES=${MAX_RETRIES}
     depends_on:
       - message-queue
+      - servicebus-emulator
       - creative-task
     networks:
       - demo-network
     volumes:
       - ./service-router:/app
     restart: unless-stopped
+    profiles:
+      - rabbitmq
+
+  # Service Router (Azure Service Bus) - Alternative to service-router
+  service-router-sb:
+    build:
+      context: ./service-router-sb
+      dockerfile: Dockerfile
+    container_name: service-router-sb
+    environment:
+      - SERVICE_BUS_CONNECTION_STRING=Endpoint=sb://servicebus-emulator:5672;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true
+      - SERVICE_BUS_QUEUE_NAME=${SERVICE_BUS_QUEUE_NAME}
+      - CREATIVE_TASK_URL=http://creative-task:8001
+      - MAX_RETRIES=${MAX_RETRIES}
+    depends_on:
+      mssql:
+        condition: service_healthy
+      servicebus-emulator:
+        condition: service_started
+    networks:
+      - demo-network
+    volumes:
+      - ./service-router-sb:/app
+    restart: unless-stopped
+    profiles:
+      - servicebus
 
   # Creative Task Service
   creative-task:

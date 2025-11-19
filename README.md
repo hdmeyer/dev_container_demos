@@ -1,22 +1,31 @@
-# DevContainer Demo with RabbitMQ
+# DevContainer Demo with Dual Message Brokers
 
-A complete containerized demo showcasing microservices architecture with RabbitMQ messaging, Azure OpenAI integration, and optimized DevContainer development workflow.
+A complete containerized demo showcasing microservices architecture with **RabbitMQ** and **Azure Service Bus Emulator** messaging options, Azure OpenAI integration, and optimized DevContainer development workflow.
 
 ## 🏗️ Architecture
 
-This demo consists of four main components:
+This demo consists of four main components with **dual messaging broker support**:
 
 1. **API Layer** (Port 8000): FastAPI service that accepts requests and enqueues messages
-2. **Message Queue**: RabbitMQ 4.2.0 with management UI (Ports 5672, 15672)
-3. **Service Router**: Background worker that processes messages and routes to services
+2. **Message Brokers**: 
+   - **RabbitMQ 4.2.0** with management UI (Ports 5672, 15672)
+   - **Azure Service Bus Emulator** with SQL Server backend (Port 5673, 5300)
+3. **Service Routers**: Background workers that process messages and route to services
+   - **service-router**: RabbitMQ message consumer
+   - **service-router-sb**: Azure Service Bus message consumer  
 4. **Creative Task Service** (Port 8001): Azure OpenAI integration (DALL-E for images, GPT for summaries)
 
 ```
 ┌─────────────┐      ┌──────────────────┐      ┌─────────────────┐
-│   API       │─────▶│   RabbitMQ 4.2   │─────▶│ Service Router │
-│   Layer     │      │  Message Queue   │      │                 │
-│  (Port 8000)│      │  (Port 5672)     │      └────────┬────────┘
-└─────────────┘      └──────────────────┘               │
+│   API       │─────▶│   RabbitMQ 4.2   │─────▶│ Service Router  │
+│   Layer     │      │  (Port 5672)     │      │  (RabbitMQ)     │
+│  (Port 8000)│      └──────────────────┘      └────────┬────────┘
+│             │                                         │
+│             │      ┌──────────────────┐      ┌────────▼────────┐
+│             │─────▶│ Service Bus Emu  │─────▶│ Service Router  │
+│             │      │  (Port 5673)     │      │ (Service Bus)   │
+└─────────────┘      └──────────────────┘      └────────┬────────┘
+                                                         │
                                                          ▼
                                                  ┌───────────────┐
                                                  │ Creative Task │
@@ -30,11 +39,12 @@ This demo consists of four main components:
 ```
 dev_container_demos/
 ├── api/                      # API Layer module
-├── service-router/           # Message processor
+├── service-router/           # RabbitMQ message processor
+├── service-router-sb/        # Azure Service Bus message processor  
 ├── creative-task/            # Azure OpenAI integration
 ├── generated_images/         # Auto-saved generated images
 ├── .devcontainer/            # DevContainer configuration
-├── docker-compose.yml        # Services orchestration
+├── docker-compose.yml        # Services orchestration with profiles
 ├── .env                      # Environment variables
 ├── test_flow.py              # Simple API testing
 ├── quick_queue_check.py      # Quick queue status check
@@ -49,31 +59,47 @@ dev_container_demos/
 - Visual Studio Code with Dev Containers extension
 - Azure OpenAI API access
 
-### Setup
+### Environment Variables
 
-1. **Open in DevContainer**
-   ```bash
-   # Clone and open in VS Code
-   code .
-   # Press F1 → "Dev Containers: Reopen in Container"
-   ```
+Update your `.env` file to choose which message broker to use:
 
-2. **Configure environment**
-   ```bash
-   # .env file should already exist with your Azure OpenAI credentials
-   # Verify settings:
-   cat .env
-   ```
+```bash
+# Choose message broker: rabbitmq or servicebus
+MESSAGE_BROKER=rabbitmq
 
-3. **Start all services**
-   ```bash
-   docker-compose up -d
-   ```
+# RabbitMQ Configuration
+RABBITMQ_USER=guest
+RABBITMQ_PASSWORD=guest
+RABBITMQ_QUEUE_NAME=demo-queue
 
-4. **Test the flow**
-   ```bash
-   python test_flow.py
-   ```
+# Azure Service Bus Configuration  
+SERVICE_BUS_CONNECTION_STRING=Endpoint=sb://servicebus-emulator:5672;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true
+SERVICE_BUS_QUEUE_NAME=queue.1
+```
+
+### Docker Compose Profiles
+
+This project uses **Docker Compose profiles** for flexible service management:
+
+- **Default**: Core services only (API, Creative Task, Message Brokers)
+  ```bash
+  docker compose up -d
+  ```
+
+- **RabbitMQ Profile**: Includes RabbitMQ service router
+  ```bash
+  docker compose --profile rabbitmq up -d
+  ```
+
+- **Service Bus Profile**: Includes Azure Service Bus service router
+  ```bash
+  docker compose --profile servicebus up -d
+  ```
+
+- **Both Profiles**: Run both routers for comparison
+  ```bash
+  docker compose --profile rabbitmq --profile servicebus up -d
+  ```
 
 ## 🧪 Testing & Debugging
 
@@ -119,6 +145,17 @@ Example: `20241118_143052_A_futuristic_city_at_sunset.png`
 - **URL**: http://localhost:15672
 - **Credentials**: guest/guest
 - **Version**: 4.2.0 (upgraded for enhanced UI)
+
+### Azure Service Bus Emulator  
+- **Management URL**: http://localhost:5300
+- **AMQP Port**: 5673 (mapped from internal 5672)
+- **Connection**: Uses SQL Server backend
+
+### Service Router Testing
+```bash
+# Test Service Bus directly (from DevContainer)
+python service-router-sb/sample_send_recv.py
+```
 
 ### Troubleshooting
 - **Browser cache issues**: Use VS Code Simple Browser (`Ctrl+Shift+P` → "Simple Browser")
@@ -175,7 +212,9 @@ docker-compose down
 
 ## 🏆 Features
 
-- ✅ Microservices architecture with RabbitMQ messaging
+- ✅ Microservices architecture with dual message broker support
+- ✅ RabbitMQ and Azure Service Bus Emulator integration  
+- ✅ Docker Compose profiles for flexible service management
 - ✅ Azure OpenAI DALL-E integration
 - ✅ Auto-saving generated images locally
 - ✅ DevContainer development environment
